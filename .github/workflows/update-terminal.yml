@@ -1,0 +1,84 @@
+name: Update terminal
+
+"on":
+  schedule:
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/generate.py
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-terminal
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Render the dark terminal
+        env:
+          GH_TOKEN: ${{ secrets.PROFILE_STATS_TOKEN || github.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          gh api graphql -f login="$OWNER" -f query='
+            query($login: String!) {
+              user(login: $login) {
+                login
+                contributionsCollection {
+                  contributionCalendar {
+                    totalContributions
+                    weeks {
+                      firstDay
+                      contributionDays {
+                        date
+                        contributionCount
+                      }
+                    }
+                  }
+                }
+                repositories(
+                  first: 20
+                  ownerAffiliations: OWNER
+                  privacy: PUBLIC
+                  isFork: false
+                  orderBy: {field: PUSHED_AT, direction: DESC}
+                ) {
+                  nodes {
+                    name
+                    isPrivate
+                    isFork
+                    pushedAt
+                  }
+                }
+              }
+            }
+          ' | python3 scripts/generate.py - --out-dir assets --theme dark
+
+      - name: Publish changed SVG
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- assets/terminal-dark.svg)" ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- assets/terminal-dark.svg
+          git commit -m "chore: refresh terminal svg"
+          git push
